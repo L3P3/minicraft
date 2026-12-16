@@ -1,6 +1,8 @@
 doc
 src/old
 dist/*
+dist/closure-variable-map
+dist/closure-property-map
 !dist/.gitkeep
 node_modules
 package-lock.json

@@ -21,6 +21,16 @@ jobs:
       - name: Checkout
         uses: actions/checkout@main
 
+      - name: Checkout Closure mappings
+        run: |
+          git fetch origin dist
+          mkdir -p dist
+          for mapping in closure-variable-map closure-property-map; do
+            if git cat-file -e "FETCH_HEAD:$mapping" 2>/dev/null; then
+              git show "FETCH_HEAD:$mapping" > "dist/$mapping"
+            fi
+          done
+
       - name: Setup bun
         uses: oven-sh/setup-bun@main
 
@@ -40,7 +50,7 @@ jobs:
           git fetch origin dist
           git checkout -f dist
           mv /tmp/app-dist/* ./
-          git add app*
+          git add app* closure-variable-map closure-property-map
           git config user.name github-actions
           git config user.email github-actions@github.com
           git diff-index --quiet HEAD || git commit -m "v$APPVERSION"

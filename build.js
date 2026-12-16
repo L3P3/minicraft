@@ -2,6 +2,7 @@
 
 import {exec as child_process_exec} from 'child_process';
 import {
+	access,
 	appendFile,
 	readdir,
 	readFile,
@@ -52,10 +53,33 @@ const exec = cmd => (
 	)
 );
 
+async function checkout_mappings() {
+	await exec('git fetch origin dist 2>&1');
+	await exec(
+		'mkdir -p dist; for mapping in closure-variable-map closure-property-map; do ' +
+		'if git cat-file -e "FETCH_HEAD:$mapping" 2>/dev/null; then ' +
+		'git show "FETCH_HEAD:$mapping" > "dist/$mapping"; fi; done'
+	);
+}
+
 async function file_replace(path, replacements, charset = 'utf8') {
 	let content = await readFile(path, charset);
 	for (const [from, to] of replacements) content = content.replaceAll(from, to);
 	await writeFile(path, content, charset);
+}
+
+async function mapping_args(name, output) {
+	const path = `./dist/closure-${name}-map`;
+	const args = [];
+	try {
+		await access(path);
+		args.push(`${name}_map_input_file ${path}`);
+	}
+	catch (error) {
+		if (error.code !== 'ENOENT') throw error;
+	}
+	if (output) args.push(`${name}_map_output_file ${path}`);
+	return args;
 }
 
 async function lang_generate(lang) {
@@ -117,8 +141,11 @@ async function build_js(promises_before, lang, legacy, ssr) {
 	if (legacy) combo += '-legacy';
 	if (ssr) combo += '-ssr';
 	const tmp_path = `/tmp/app-${combo}.js`;
+	const write_mappings = lang === 'de' && !legacy && !ssr;
 
 	console.log(combo + ' js pass 1...');
+	const variable_map_args = await mapping_args('variable', write_mappings);
+	const property_map_args = await mapping_args('property', write_mappings);
 	await exec(
 		GCC_COMMAND +
 		[
@@ -129,6 +156,8 @@ async function build_js(promises_before, lang, legacy, ssr) {
 			'js ./src',
 			'js_output_file ' + tmp_path,
 			'create_source_map ' + tmp_path + '.map',
+			...variable_map_args,
+			...property_map_args,
 			'language_in ECMASCRIPT_NEXT',
 			'language_out ECMASCRIPT6_STRICT',
 			'module_resolution BROWSER',
@@ -219,6 +248,8 @@ if(!gcc_version_output.includes('Version: v202')) {
 	console.log('command output: ' + gcc_version_output);
 	throw new Error('newer closure compiler version required!');
 }
+
+if (!CI && !css_only) await checkout_mappings();
 
 if (!css_only) {
 	await exec('mkdir -p ./dist;rm ./dist/app*').catch(() => {});
