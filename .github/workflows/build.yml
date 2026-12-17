@@ -40,7 +40,7 @@ jobs:
           git fetch origin dist
           git checkout -f dist
           mv /tmp/app-dist/* ./
-          git add app*
+          git add app* map-*
           git config user.name github-actions
           git config user.email github-actions@github.com
           git diff-index --quiet HEAD || git commit -m "v$APPVERSION"

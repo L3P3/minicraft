@@ -1,6 +1,7 @@
 #!/bin/env node
 
 import {exec as child_process_exec} from 'child_process';
+import {existsSync} from 'fs';
 import {
 	appendFile,
 	readdir,
@@ -29,6 +30,11 @@ if (CI && !checks_only) {
 		.filter(name => name.endsWith('.csv'))
 		.map(name => name.split('.')[0])
 	);
+	// make sure german is first so its map is reused by other languages
+	if (languages[0] !== 'de') {
+		languages = languages.filter(lang => lang !== 'de');
+		languages.unshift('de');
+	}
 	// make sure english is last so it does not need to be generated again at the end
 	if (languages[languages.length - 1] !== 'en') {
 		languages = languages.filter(lang => lang !== 'en');
@@ -50,6 +56,16 @@ const exec = cmd => (
 			}
 		)
 	)
+);
+
+const flag_mappings_input = (
+	existsSync('./dist/map-variables.txt') &&
+	existsSync('./dist/map-properties.txt')
+) || await (
+	// try to get mappings from dist branch
+	exec('git fetch origin dist && git checkout origin/dist -- map-variables.txt map-properties.txt && mv map-variables.txt map-properties.txt dist/')
+	.then(() => true)
+	.catch(() => false)
 );
 
 async function file_replace(path, replacements, charset = 'utf8') {
@@ -116,7 +132,8 @@ async function build_js(promises_before, lang, legacy, ssr) {
 	let combo = lang;
 	if (legacy) combo += '-legacy';
 	if (ssr) combo += '-ssr';
-	const tmp_path = `/tmp/app-${combo}.js`;
+	const path_tmp = `/tmp/app-${combo}.js`;
+	const flag_mappings_output = lang === 'de' && !legacy && !ssr;
 
 	console.log(combo + ' js pass 1...');
 	await exec(
@@ -127,8 +144,12 @@ async function build_js(promises_before, lang, legacy, ssr) {
 			'dependency_mode PRUNE',
 			'entry_point ./src/app.js',
 			'js ./src',
-			'js_output_file ' + tmp_path,
-			'create_source_map ' + tmp_path + '.map',
+			'js_output_file ' + path_tmp,
+			'create_source_map ' + path_tmp + '.map',
+			flag_mappings_input ? 'variable_map_input_file ./dist/map-variables.txt' : null,
+			flag_mappings_input ? 'property_map_input_file ./dist/map-properties.txt' : null,
+			flag_mappings_output ? 'variable_renaming_report ./dist/map-variables.txt' : null,
+			flag_mappings_output ? 'property_renaming_report ./dist/map-properties.txt' : null,
 			'language_in ECMASCRIPT_NEXT',
 			'language_out ECMASCRIPT6_STRICT',
 			'module_resolution BROWSER',
@@ -151,7 +172,7 @@ async function build_js(promises_before, lang, legacy, ssr) {
 			await writeFile(
 				`./dist/app-${combo}.html`,
 				lui_ssr(
-					await readFile(tmp_path, 'ascii')
+					await readFile(path_tmp, 'ascii')
 				)(),
 				'utf8'
 			);
@@ -161,7 +182,7 @@ async function build_js(promises_before, lang, legacy, ssr) {
 
 		console.log(combo + ' js pass 2...');
 		await appendFile(
-			tmp_path,
+			path_tmp,
 			`\n//# sourceMappingURL=app-${combo}.js.map\n`,
 			'ascii'
 		);
@@ -170,8 +191,9 @@ async function build_js(promises_before, lang, legacy, ssr) {
 			[
 				'assume_function_wrapper',
 				'compilation_level SIMPLE',
+				'renaming false',
 				'externs ./src/externs.js',
-				'js ' + tmp_path,
+				'js ' + path_tmp,
 				`js_output_file ./dist/app-${combo}.js`,
 				`create_source_map ./dist/app-${combo}.js.map`,
 				'language_in ECMASCRIPT6_STRICT',
@@ -208,7 +230,7 @@ async function build_js(promises_before, lang, legacy, ssr) {
 					],
 				]
 			),
-			exec(`rm ${tmp_path} ${tmp_path}.map`),
+			exec(`rm ${path_tmp} ${path_tmp}.map`),
 		]);
 		console.log(combo + ' js pass 2 done.');
 	})();
@@ -221,7 +243,7 @@ if(!gcc_version_output.includes('Version: v202')) {
 }
 
 if (!css_only) {
-	await exec('mkdir -p ./dist;rm ./dist/app*').catch(() => {});
+	await exec('rm ./dist/app*').catch(() => {});
 }
 
 console.log(`build ${version} (${CI ? 'production' : 'dev'})...`);
